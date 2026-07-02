@@ -11,10 +11,12 @@ import {
 } from './edit.js';
 
 // Post-production presets: sensible defaults per video type.
+// Punch-in factors stay gentle (≤ ~1.10): stronger zooms visibly chop the app's
+// header/status bar and read as a badly-cropped video rather than an edit.
 const PRESETS = {
-	promo:    { fontSize: 52, marginV: 200, musicVolumeDb: -15, zoomFactor: 1.18 },
-	tutorial: { fontSize: 44, marginV: 170, musicVolumeDb: -21, zoomFactor: 1.12 },
-	update:   { fontSize: 48, marginV: 185, musicVolumeDb: -18, zoomFactor: 1.15 },
+	promo:    { fontSize: 52, marginV: 200, musicVolumeDb: -15, zoomFactor: 1.10 },
+	tutorial: { fontSize: 44, marginV: 170, musicVolumeDb: -21, zoomFactor: 1.06 },
+	update:   { fontSize: 48, marginV: 185, musicVolumeDb: -18, zoomFactor: 1.08 },
 };
 
 /** Probe a video's pixel resolution from ffmpeg's stderr (ffmpeg-static; no ffprobe). */
@@ -159,8 +161,9 @@ export async function recordAndroidTutorial(opts = {}) {
 		const durMs = probeDur(localRaw);
 		const segs = zoomed.map((s) => {
 			const z = typeof s.zoom === 'object' ? s.zoom : {};
-			const factor = typeof s.zoom === 'number' ? s.zoom : (z.factor || pre$.zoomFactor || 1.16);
-			return { s: Math.max(0, s.start), e: Math.min(s.end, durMs), zoom: factor, cx: z.cx ?? 0.5, cy: z.cy ?? 0.40 };
+			const factor = typeof s.zoom === 'number' ? s.zoom : (z.factor || pre$.zoomFactor || 1.10);
+			// cy defaults low-ish (0.30) so the crop eats the status bar, not the app header.
+			return { s: Math.max(0, s.start), e: Math.min(s.end, durMs), zoom: factor, cx: z.cx ?? 0.5, cy: z.cy ?? 0.30 };
 		}).filter((p) => p.e - p.s > 200).sort((a, b) => a.s - b.s);
 		// contiguous piece list covering [0, durMs]
 		const pieces = [];
