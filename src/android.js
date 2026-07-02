@@ -3,8 +3,15 @@ import { writeFileSync, mkdtempSync, mkdirSync, existsSync, readdirSync } from '
 import { tmpdir, homedir } from 'node:os';
 import { join, dirname, resolve, basename, extname } from 'node:path';
 import ffmpegPath from 'ffmpeg-static';
-import { toSrt } from './srt.js';
+import { toSrt, toAss } from './srt.js';
 import { resolveTts, synthesizeLine, mixNarration } from './tts.js';
+
+/** Probe a video's pixel resolution from ffmpeg's stderr (ffmpeg-static; no ffprobe). */
+function probeResolution(file) {
+	const r = spawnSync(ffmpegPath, [ '-i', file ], { encoding: 'utf8' });
+	const m = (r.stderr || '').match(/Stream #\d+:\d+.*?,\s*(\d{2,5})x(\d{2,5})/);
+	return m ? { width: +m[1], height: +m[2] } : { width: 1080, height: 1920 };
+}
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -120,11 +127,19 @@ export async function recordAndroidTutorial(opts = {}) {
 	const srtAbs = srtPath ? resolve(srtPath) : join(dirname(outAbs), `${basename(outAbs, extname(outAbs))}.captions.srt`);
 	writeFileSync(srtAbs, toSrt(cues));
 
+	// Burned-in captions: render from an ASS sized to the real recording resolution
+	// (avoids the SRT + `subtitles` default 384×288 PlayRes that blows text up ~8×).
+	const { width: vw, height: vh } = probeResolution(localRaw);
+	const assAbs = join(tmp, 'captions.ass');
+	if (burnIn && cues.length) {
+		writeFileSync(assAbs, toAss(cues, { width: vw, height: vh, fontSize: captionStyle.fontSize, marginV: captionStyle.marginV }));
+	}
+
 	// Mix the narration clips (each delayed to its caption's start) into one track.
 	const clips = cues.filter((c) => c.audioFile).map((c) => ({ file: c.audioFile, startMs: c.start }));
 	const narrationWav = (ttsCfg && clips.length) ? mixNarration(clips, join(tmp, 'narration.wav')) : null;
 
-	const vf = burnIn && cues.length ? [ '-vf', `subtitles=${srtAbs}:force_style=${assStyle(captionStyle)}` ] : [];
+	const vf = burnIn && cues.length ? [ '-vf', `subtitles=${assAbs}` ] : [];
 	const ffArgs = narrationWav
 		? [ '-y', '-i', localRaw, '-i', narrationWav, ...vf, '-map', '0:v', '-map', '1:a', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', outAbs ]
 		: [ '-y', '-i', localRaw, ...vf, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', outAbs ];
@@ -151,13 +166,4 @@ function runAndroidAction(run, step) {
 		case 'wait': break; // dwell handled by step.dwellMs
 		default: throw new Error(`unknown android action "${step.action}"`);
 	}
-}
-
-// ASS force_style for the burned-in caption bar (libass). Colours are &HAABBGGRR.
-function assStyle(s = {}) {
-	const fontSize = s.fontSize ?? 16;
-	const marginV = s.marginV ?? 44;
-	const primary = s.primary ?? '&H00FFFFFF&'; // white
-	const back = s.box ?? '&H99000000&';        // ~60% black box
-	return `FontName=DejaVu Sans,FontSize=${fontSize},Bold=1,PrimaryColour=${primary},BorderStyle=4,BackColour=${back},Outline=0,Shadow=0,Alignment=2,MarginV=${marginV}`;
 }
