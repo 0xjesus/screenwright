@@ -5,6 +5,17 @@ import { join, dirname, resolve, basename, extname } from 'node:path';
 import ffmpegPath from 'ffmpeg-static';
 import { toSrt, toAss } from './srt.js';
 import { resolveTts, synthesizeLine, mixNarration } from './tts.js';
+import {
+	renderTitleCard, generateMusicEleven, synthAmbientBed, mixMusic,
+	applyPunchIns, ensureAudio, concatParts, probeDurationMs as probeDur,
+} from './edit.js';
+
+// Post-production presets: sensible defaults per video type.
+const PRESETS = {
+	promo:    { fontSize: 52, marginV: 200, musicVolumeDb: -15, zoomFactor: 1.18 },
+	tutorial: { fontSize: 44, marginV: 170, musicVolumeDb: -21, zoomFactor: 1.12 },
+	update:   { fontSize: 48, marginV: 185, musicVolumeDb: -18, zoomFactor: 1.15 },
+};
 
 /** Probe a video's pixel resolution from ffmpeg's stderr (ffmpeg-static; no ffprobe). */
 function probeResolution(file) {
@@ -48,10 +59,12 @@ const keycode = (k) => (KEYS[String(k).toUpperCase()] || k);
 export async function recordAndroidTutorial(opts = {}) {
 	const {
 		steps, output, serial, bitRate = 8_000_000, size,
-		srt: srtPath, burnIn = true, captionStyle = {}, adbPath, startupMs = 900,
-		tts,
+		srt: srtPath, burnIn = true, adbPath, startupMs = 900,
+		tts, intro, outro, music, preset,
 	} = opts;
 
+	const pre$ = PRESETS[preset] || {};
+	const captionStyle = { ...(pre$.fontSize ? { fontSize: pre$.fontSize, marginV: pre$.marginV } : {}), ...(opts.captionStyle || {}) };
 	const ttsCfg = resolveTts(tts);
 
 	if(!Array.isArray(steps) || steps.length === 0) throw new Error('`steps` (non-empty array) is required');
@@ -98,9 +111,11 @@ export async function recordAndroidTutorial(opts = {}) {
 		if(text) openCue = { start: now(), text };
 	};
 
+	const stepTimes = []; // per-step [start,end] on the recording timeline, for punch-ins
 	try {
 		for(let i = 0; i < steps.length; i++) {
 			const step = steps[i];
+			const t0 = now();
 			if(step.caption !== undefined) setCaption(step.caption);
 			const audio = audioByIndex.get(i);
 			if(audio && openCue) openCue.audioFile = audio.file; // carried into the cue for mixing
@@ -109,10 +124,12 @@ export async function recordAndroidTutorial(opts = {}) {
 			// voice-over finishes before the next caption/line begins.
 			const dwell = Math.max(step.dwellMs || 0, audio ? audio.durationMs + ttsCfg.tailPadMs : 0);
 			if(dwell) await sleep(dwell);
+			stepTimes.push({ start: t0, end: now(), zoom: step.zoom });
 		}
 	} finally {
 		if(openCue) { openCue.end = now(); cues.push(openCue); }
 	}
+	const recordedMs = now(); // capture BEFORE post-production (now() at return would include ffmpeg time)
 
 	// stop screenrecord cleanly: SIGINT on-device finalizes the mp4
 	run([ 'shell', 'kill -2 $(pidof screenrecord)' ]);
@@ -135,21 +152,87 @@ export async function recordAndroidTutorial(opts = {}) {
 		writeFileSync(assAbs, toAss(cues, { width: vw, height: vh, fontSize: captionStyle.fontSize, marginV: captionStyle.marginV }));
 	}
 
-	// Mix the narration clips (each delayed to its caption's start) into one track.
+	// ── Post 1: punch-in zooms (before the caption burn, so subs stay uncropped) ──
+	let srcForBurn = localRaw;
+	const zoomed = stepTimes.filter((s) => s.zoom);
+	if(zoomed.length) {
+		const durMs = probeDur(localRaw);
+		const segs = zoomed.map((s) => {
+			const z = typeof s.zoom === 'object' ? s.zoom : {};
+			const factor = typeof s.zoom === 'number' ? s.zoom : (z.factor || pre$.zoomFactor || 1.16);
+			return { s: Math.max(0, s.start), e: Math.min(s.end, durMs), zoom: factor, cx: z.cx ?? 0.5, cy: z.cy ?? 0.40 };
+		}).filter((p) => p.e - p.s > 200).sort((a, b) => a.s - b.s);
+		// contiguous piece list covering [0, durMs]
+		const pieces = [];
+		let cursor = 0;
+		for(const p of segs) {
+			if(p.s > cursor + 40) pieces.push({ s: cursor, e: p.s, zoom: 1 });
+			pieces.push(p);
+			cursor = p.e;
+		}
+		if(cursor < durMs - 40) pieces.push({ s: cursor, e: durMs, zoom: 1 });
+		if(pieces.length) {
+			srcForBurn = join(tmp, 'punched.mp4');
+			applyPunchIns({ videoIn: localRaw, out: srcForBurn, pieces });
+		}
+	}
+
+	// ── Post 2: caption burn + narration mux (the classic pass) ──
 	const clips = cues.filter((c) => c.audioFile).map((c) => ({ file: c.audioFile, startMs: c.start }));
 	const narrationWav = (ttsCfg && clips.length) ? mixNarration(clips, join(tmp, 'narration.wav')) : null;
 
+	const hasCards = Boolean(intro || outro);
+	const hasMusic = Boolean(music);
+	const bodyOut = (hasCards || hasMusic) ? join(tmp, 'body.mp4') : outAbs;
+
 	const vf = burnIn && cues.length ? [ '-vf', `subtitles=${assAbs}` ] : [];
 	const ffArgs = narrationWav
-		? [ '-y', '-i', localRaw, '-i', narrationWav, ...vf, '-map', '0:v', '-map', '1:a', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', outAbs ]
-		: [ '-y', '-i', localRaw, ...vf, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', outAbs ];
+		? [ '-y', '-i', srcForBurn, '-i', narrationWav, ...vf, '-map', '0:v', '-map', '1:a', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', bodyOut ]
+		: [ '-y', '-i', srcForBurn, ...vf, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', bodyOut ];
 	const conv = spawnSync(ffmpegPath, ffArgs, { stdio: 'ignore' });
 	if(conv.status !== 0) throw new Error('ffmpeg conversion/caption-burn failed');
 
+	// ── Post 3: intro/outro title cards ──
+	let staged = bodyOut;
+	if(hasCards) {
+		const parts = [];
+		if(intro) parts.push(ensureAudio(renderTitleCard({ out: join(tmp, 'intro.mp4'), width: vw, height: vh, durationS: intro.durationS ?? 2.4, title: intro.title, subtitle: intro.subtitle }), join(tmp, 'intro-a.mp4')));
+		parts.push(ensureAudio(staged, join(tmp, 'body-a.mp4')));
+		if(outro) parts.push(ensureAudio(renderTitleCard({ out: join(tmp, 'outro.mp4'), width: vw, height: vh, durationS: outro.durationS ?? 2.6, title: outro.title, subtitle: outro.subtitle }), join(tmp, 'outro-a.mp4')));
+		staged = concatParts({ parts, out: hasMusic ? join(tmp, 'carded.mp4') : outAbs });
+	}
+
+	// ── Post 4: background music (file, ElevenLabs sound-gen prompt, or synth fallback) ──
+	let musicMeta = null;
+	if(hasMusic) {
+		const m = typeof music === 'object' ? music : {};
+		let bed = m.file || null;
+		let source = bed ? 'file' : null;
+		if(!bed && (m.generate || m.prompt)) {
+			const key = m.apiKey || process.env.ELEVENLABS_API_KEY;
+			try {
+				if(!key) throw new Error('no ELEVENLABS_API_KEY');
+				bed = await generateMusicEleven({ apiKey: key, prompt: m.generate || m.prompt, durationS: 20, out: join(tmp, 'music.mp3') });
+				source = 'elevenlabs';
+			} catch {
+				bed = synthAmbientBed({ out: join(tmp, 'music.mp3'), durationS: 30 });
+				source = 'synth-fallback';
+			}
+		}
+		if(!bed) { bed = synthAmbientBed({ out: join(tmp, 'music.mp3'), durationS: 30 }); source = 'synth'; }
+		mixMusic({ videoIn: staged, musicFile: bed, out: outAbs, musicVolumeDb: m.volumeDb ?? pre$.musicVolumeDb ?? -16, duck: m.duck !== false });
+		musicMeta = { source, volumeDb: m.volumeDb ?? pre$.musicVolumeDb ?? -16 };
+	} else if(staged !== outAbs) {
+		// cards but no music: concat already wrote to outAbs
+	}
+
 	return {
-		mp4: outAbs, srt: srtAbs, durationMs: now(), steps: steps.length, captions: cues.length,
+		mp4: outAbs, srt: srtAbs, durationMs: recordedMs, steps: steps.length, captions: cues.length,
 		device: (state.stdout || '').trim(),
 		narration: narrationWav ? { provider: ttsCfg.provider, lines: clips.length } : null,
+		punchIns: zoomed.length || 0,
+		cards: hasCards ? { intro: Boolean(intro), outro: Boolean(outro) } : null,
+		music: musicMeta,
 	};
 }
 

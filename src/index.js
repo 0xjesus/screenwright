@@ -85,6 +85,8 @@ server.registerTool(
 const androidStepShape = z.object({
 	caption: z.string().optional().describe('Subtitle shown during this step (burned into the video + .srt).'),
 	narration: z.string().optional().describe('Spoken line for TTS when it should differ from the on-screen caption. Defaults to the caption text.'),
+	zoom: z.union([ z.boolean(), z.number(), z.object({ factor: z.number().optional(), cx: z.number().optional(), cy: z.number().optional() }) ]).optional()
+		.describe('Punch-in zoom during this step (promo-style cut-in). true = preset factor; number = zoom factor; object = {factor, cx, cy} focus point in 0..1.'),
 	action: z.enum([ 'tap', 'text', 'swipe', 'key', 'launch', 'wait' ]).describe('What to do on the device.'),
 	x: z.number().optional().describe('tap: x (px).'),
 	y: z.number().optional().describe('tap: y (px).'),
@@ -114,6 +116,20 @@ server.registerTool(
 			burnIn: z.boolean().optional().describe('Burn captions into the video. Default true.'),
 			adbPath: z.string().optional().describe('Path to adb (auto-detected from ANDROID_HOME / ~/Android/Sdk).'),
 			tts: ttsShape.optional(),
+			preset: z.enum([ 'promo', 'tutorial', 'update' ]).optional()
+				.describe('Editing preset: promo (big captions, louder music, stronger punch-ins), tutorial (calmer), update (client-update announcements).'),
+			intro: z.object({ title: z.string(), subtitle: z.string().optional(), durationS: z.number().optional() }).optional()
+				.describe('Opening title card (dark bg, white title + accent subtitle, fade in/out).'),
+			outro: z.object({ title: z.string(), subtitle: z.string().optional(), durationS: z.number().optional() }).optional()
+				.describe('Closing title card.'),
+			music: z.union([ z.boolean(), z.object({
+				file: z.string().optional(),
+				generate: z.string().optional(),
+				volumeDb: z.number().optional(),
+				duck: z.boolean().optional(),
+				apiKey: z.string().optional(),
+			}) ]).optional()
+				.describe('Background music, ducked under the narration. {file} = local audio; {generate: "prompt"} = ElevenLabs sound-generation (falls back to a synthesized ambient bed); true = synth bed.'),
 			captionStyle: z.object({ fontSize: z.number().optional(), marginV: z.number().optional() }).optional(),
 		},
 	},

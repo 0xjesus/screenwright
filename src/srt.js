@@ -35,10 +35,15 @@ function assText(t) { return String(t).replace(/\r?\n/g, '\\N'); }
  * @param {Array<{start:number,end:number,text:string}>} cues
  * @param {{width:number,height:number,fontSize?:number,marginV?:number}} opts
  */
-export function toAss(cues, { width = 1080, height = 2400, fontSize, marginV } = {}) {
+export function toAss(cues, { width = 1080, height = 2400, fontSize, marginV, bubble = true } = {}) {
 	const fs = Math.max(12, Math.round(fontSize ?? height / 42));   // ~px
 	const mv = Math.max(0, Math.round(marginV ?? height / 12));
-	const outline = Math.max(2, Math.round(fs / 14));
+	// bubble: opaque rounded-ish caption box hugging the text (BorderStyle 3 +
+	// generous padding). Otherwise a plain outlined caption.
+	const borderStyle = bubble ? 3 : 1;
+	const outline = bubble ? Math.max(10, Math.round(fs * 0.42)) : Math.max(2, Math.round(fs / 14));
+	const shadow = bubble ? 0 : 1;
+	const box = '&HB0101010';   // ~70% opaque near-black box
 	const head =
 `[Script Info]
 ScriptType: v4.00+
@@ -49,7 +54,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,DejaVu Sans,${fs},&H00FFFFFF,&H000000FF,&H00000000,&HAA000000,-1,0,0,0,100,100,0,0,1,${outline},1,2,${Math.round(width * 0.06)},${Math.round(width * 0.06)},${mv},1
+Style: Default,DejaVu Sans,${fs},&H00FFFFFF,&H000000FF,${box},${box},-1,0,0,0,100,100,0,0,${borderStyle},${outline},${shadow},2,${Math.round(width * 0.08)},${Math.round(width * 0.08)},${mv},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
