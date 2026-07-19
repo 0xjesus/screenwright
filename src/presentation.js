@@ -161,6 +161,7 @@ function normalizePresentationLayout(layout = {}) {
 		demoLoop: layout.demoLoop ?? mode !== 'demo-fullscreen',
 		protectDemo: layout.protectDemo ?? mode === 'demo-fullscreen',
 		pauseDemoDuringNonDemo: layout.pauseDemoDuringNonDemo ?? mode === 'demo-fullscreen',
+		technicalFullscreen: layout.technicalFullscreen ?? mode === 'demo-fullscreen',
 		safeArea: normalizeSafeArea(layout.safeArea, mode),
 		defaultSceneDurationMs: positiveNumberOrNull(layout.defaultSceneDurationMs),
 	};
@@ -523,6 +524,10 @@ function htmlForPresentation({ size, brand, scenes, totalDurationMs, layout = no
     .layout-demo-fullscreen .row strong{font-size:14px;color:#fff;margin-bottom:2px}
     .layout-demo-fullscreen .row span{font-size:12px;color:rgba(255,255,255,.76)}
     .layout-demo-fullscreen .code{max-height:360px;overflow:hidden;border-radius:10px;background:rgba(5,16,30,.86);font-size:18px}
+    .layout-demo-fullscreen.show-technical-slide .deck{left:96px;right:96px;top:108px;bottom:130px;width:auto;max-width:none;padding:28px 32px;display:grid;grid-template-rows:auto minmax(0,1fr);gap:20px;background:rgba(5,16,30,.94);border-radius:14px}
+    .layout-demo-fullscreen.show-technical-slide h1{font-size:40px;line-height:1.08}
+    .layout-demo-fullscreen.show-technical-slide .content{height:100%;min-height:0;overflow:hidden}
+    .layout-demo-fullscreen.show-technical-slide .code{height:100%;max-height:none;overflow:hidden;padding:28px;font-size:24px;line-height:1.42}
     .layout-demo-fullscreen .subtitle{left:56px;right:56px;bottom:24px;min-height:70px;padding:14px 24px 18px;border-radius:10px;font-size:24px;background:var(--caption-bg)}
     .layout-demo-fullscreen.overlay-caption-only .deck,.layout-demo-fullscreen.overlay-none .deck{display:none}
     .layout-demo-fullscreen.overlay-none .topbar,.layout-demo-fullscreen.overlay-none .subtitle{display:none}
@@ -552,11 +557,13 @@ function htmlForPresentation({ size, brand, scenes, totalDurationMs, layout = no
     function titleHtml(v){return esc(v).replace(/near_dart|NEAR Intents|Screenwright/g,m=>'<span class="accent">'+m+'</span>')}
     function render(scene){
       const usePersistentDemo = data.layout.mode === 'demo-fullscreen' && data.demoVideoUrl && scene.stage && scene.stage.kind === 'video' && scene.stage.video === data.demoVideoUrl;
+      const useTechnicalSlide = data.layout.mode === 'demo-fullscreen' && data.layout.technicalFullscreen && !usePersistentDemo;
       document.body.classList.toggle('show-persistent-demo', Boolean(usePersistentDemo));
+      document.body.classList.toggle('show-technical-slide', Boolean(useTechnicalSlide));
       updatePersistentDemoPlayback(usePersistentDemo);
       sceneEl.innerHTML =
         '<section class="deck"><div><div class="eyebrow">'+esc(scene.eyebrow)+'</div><h1>'+titleHtml(scene.title)+'</h1></div><div class="content">'+metric(scene)+main(scene)+'</div></section>' +
-        (usePersistentDemo ? '' : tour(scene));
+        (usePersistentDemo || useTechnicalSlide ? '' : tour(scene));
     }
     function updatePersistentDemoPlayback(usePersistentDemo){
       if(!data.layout.pauseDemoDuringNonDemo) return;

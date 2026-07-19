@@ -6,7 +6,7 @@ import { recordTutorial } from './recorder.js';
 import { recordAndroidTutorial } from './android.js';
 import { recordPresentationDemo } from './presentation.js';
 
-const server = new McpServer({ name: 'screenwright', version: '0.1.3' });
+const server = new McpServer({ name: 'screenwright', version: '0.1.4' });
 
 // Optional voice-over. Configure once via the MCP env (SCREENWRIGHT_TTS_PROVIDER +
 // ELEVENLABS_API_KEY/VOICE_ID/MODEL or OPENAI_API_KEY/TTS_VOICE/TTS_MODEL); pass this
@@ -102,6 +102,7 @@ const presentationLayoutShape = z.object({
 	demoLoop: z.boolean().optional().describe('Whether demo video loops inside scenes. Default false for demo-fullscreen, true for split.'),
 	protectDemo: z.boolean().optional().describe('When true, explanatory UI is placed in reserved safe areas and never overlays the real demo screen. Default true for demo-fullscreen.'),
 	pauseDemoDuringNonDemo: z.boolean().optional().describe('When true, pauses the persistent real demo while technical/table/diagram scenes are shown, then resumes where it left off. Default true for demo-fullscreen.'),
+	technicalFullscreen: z.boolean().optional().describe('When true, non-demo technical/table/diagram scenes render as clean full slides without a side tour. Default true for demo-fullscreen.'),
 	safeArea: z.object({
 		top: z.number().optional().describe('Reserved top pixels outside the real demo screen. Default 64 in demo-fullscreen.'),
 		right: z.number().optional().describe('Reserved right pixels outside the real demo screen. Default 0.'),

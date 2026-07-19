@@ -58,7 +58,10 @@ test('demo-fullscreen layout renders the real demo video as the full stage', () 
 	assert.match(html, /show-persistent-demo/);
 	assert.match(html, /\.protect-demo\.show-persistent-demo \.deck\{display:none\}/);
 	assert.equal(layout.pauseDemoDuringNonDemo, true);
+	assert.equal(layout.technicalFullscreen, true);
 	assert.match(html, /video\.pause\(\)/);
+	assert.match(html, /show-technical-slide/);
+	assert.match(html, /usePersistentDemo \|\| useTechnicalSlide \? '' : tour\(scene\)/);
 	assert.match(html, /'device full-device'/);
 	assert.match(html, /s\.loop === false \? '' : ' loop'/);
 });
