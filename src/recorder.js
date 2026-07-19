@@ -137,8 +137,8 @@ async function runAction(page, step) {
 	const timeout = step.timeoutMs ?? 8000;
 	switch(step.action) {
 		case 'goto':
-			await page.goto(step.url, { waitUntil: 'load' });
-			await page.waitForLoadState('networkidle').catch(() => {});
+			await page.goto(step.url, { waitUntil: step.waitUntil ?? 'load', timeout });
+			if(step.networkIdle !== false) await page.waitForLoadState('networkidle', { timeout }).catch(() => {});
 			break;
 		case 'click': await page.locator(step.selector).first().click({ timeout }); break;
 		case 'fill': await page.locator(step.selector).first().fill(step.text ?? '', { timeout }); break;

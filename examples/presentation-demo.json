@@ -1,0 +1,73 @@
+{
+  "output": "out/presentation-demo.mp4",
+  "size": { "width": 1920, "height": 1080 },
+  "brand": {
+    "name": "Screenwright",
+    "mark": "S",
+    "tag": "Branded real demo",
+    "colors": {
+      "primary": "#00A86B",
+      "accent": "#E85D2A",
+      "ink": "#17211B",
+      "background": "#EEF8F2",
+      "paper": "#FFFDF8",
+      "dark": "#111816"
+    }
+  },
+  "demo": {
+    "viewport": { "width": 1440, "height": 900 },
+    "steps": [
+      {
+        "action": "goto",
+        "url": "data:text/html,%3C!doctype%20html%3E%3Chtml%3E%3Chead%3E%3Cmeta%20charset%3Dutf-8%3E%3Cstyle%3Ebody%7Bmargin%3A0%3Bfont-family%3AInter%2CArial%3Bbackground%3A%23eef8f2%3Bcolor%3A%2317211b%7D.wrap%7Bpadding%3A44px%3Bdisplay%3Agrid%3Bgap%3A22px%7D.card%7Bbackground%3Awhite%3Bborder%3A1px%20solid%20%23dbe7de%3Bborder-radius%3A18px%3Bpadding%3A26px%3Bbox-shadow%3A0%2020px%2050px%20rgba(0%2C0%2C0%2C.08)%7D.h%7Bfont-size%3A42px%3Bfont-weight%3A900%7D.btn%7Bdisplay%3Ainline-block%3Bpadding%3A14px%2020px%3Bbackground%3A%2300a86b%3Bcolor%3Awhite%3Bborder-radius%3A12px%3Bfont-weight%3A800%7D.row%7Bdisplay%3Aflex%3Bjustify-content%3Aspace-between%3Bpadding%3A14px%3Bborder%3A1px%20solid%20%23e1e9e3%3Bborder-radius%3A12px%3Bmargin-top%3A10px%7D%3C%2Fstyle%3E%3C%2Fhead%3E%3Cbody%3E%3Cdiv%20class%3Dwrap%3E%3Cdiv%20class%3Dcard%3E%3Cdiv%20class%3Dh%3EReal%20product%20demo%3C%2Fdiv%3E%3Cp%3EScreenwright%20is%20operating%20a%20real%20browser%20flow%2C%20not%20only%20rendering%20slides.%3C%2Fp%3E%3Cspan%20class%3Dbtn%3EStart%20flow%3C%2Fspan%3E%3C%2Fdiv%3E%3Cdiv%20class%3Dcard%3E%3Cdiv%20class%3Drow%3E%3Cb%3EOpen%20module%3C%2Fb%3E%3Cspan%3Eready%3C%2Fspan%3E%3C%2Fdiv%3E%3Cdiv%20class%3Drow%3E%3Cb%3ECalculate%20quote%3C%2Fb%3E%3Cspan%3Eready%3C%2Fspan%3E%3C%2Fdiv%3E%3Cdiv%20class%3Drow%3E%3Cb%3EConfirm%20result%3C%2Fb%3E%3Cspan%3Eready%3C%2Fspan%3E%3C%2Fdiv%3E%3C%2Fdiv%3E%3C%2Fdiv%3E%3C%2Fbody%3E%3C%2Fhtml%3E",
+        "dwellMs": 1400,
+        "networkIdle": false
+      },
+      { "action": "click", "selector": ".btn", "dwellMs": 1000 },
+      { "action": "scroll", "deltaY": 360, "dwellMs": 900 }
+    ]
+  },
+  "scenes": [
+    {
+      "eyebrow": "Product tour",
+      "title": "Presentation demos now operate the real product",
+      "caption": "Presentation demos now operate the real product.",
+      "durationMs": 5200,
+      "metric": {
+        "value": "Real UI",
+        "label": "Screenwright records Playwright steps and embeds the actual browser flow.",
+        "tags": ["MCP", "Playwright", "branded"]
+      },
+      "points": [
+        { "title": "Operate", "body": "Run real browser steps before rendering the presentation." },
+        { "title": "Embed", "body": "Show the real flow in the right-side stage." },
+        { "title": "Brand", "body": "Use project colors from brand.colors." },
+        { "title": "Explain", "body": "Keep captions and storyboard for clarity." }
+      ],
+      "actions": [
+        { "title": "Open app", "body": "Navigate to the product or local environment." },
+        { "title": "Click through", "body": "Drive the real UI with Playwright." },
+        { "title": "Render recap", "body": "Package the operated demo inside a presentation." }
+      ],
+      "stage": { "kind": "demo", "focus": { "left": 8, "top": 15, "width": 84, "height": 28 } }
+    },
+    {
+      "eyebrow": "Contract",
+      "title": "record_presentation_demo requires demo steps and brand colors",
+      "caption": "record_presentation_demo requires demo steps and brand colors.",
+      "durationMs": 5200,
+      "metric": {
+        "value": "No slides only",
+        "label": "The tool fails fast if demo.steps or brand.colors are missing.",
+        "tags": ["demo.steps", "brand.colors"]
+      },
+      "code": "await recordPresentationDemo({\n  output: 'out/demo.mp4',\n  brand: {\n    name: 'SAVA',\n    colors: { primary: '#0057B8', accent: '#E1251B' }\n  },\n  demo: { baseUrl: 'http://localhost:5002', steps: realFlow },\n  scenes: storyboard\n});",
+      "actions": [
+        { "title": "Validate input", "body": "Reject storyboard-only videos." },
+        { "title": "Use colors", "body": "Apply company palette to the generated deck." },
+        { "title": "Return proof", "body": "Output MP4, SRT, and demo metadata." }
+      ],
+      "stage": { "kind": "demo", "focus": { "left": 8, "top": 47, "width": 84, "height": 16 } }
+    }
+  ]
+}

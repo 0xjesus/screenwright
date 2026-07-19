@@ -4,8 +4,9 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod';
 import { recordTutorial } from './recorder.js';
 import { recordAndroidTutorial } from './android.js';
+import { recordPresentationDemo } from './presentation.js';
 
-const server = new McpServer({ name: 'screenwright', version: '0.1.0' });
+const server = new McpServer({ name: 'screenwright', version: '0.1.1' });
 
 // Optional voice-over. Configure once via the MCP env (SCREENWRIGHT_TTS_PROVIDER +
 // ELEVENLABS_API_KEY/VOICE_ID/MODEL or OPENAI_API_KEY/TTS_VOICE/TTS_MODEL); pass this
@@ -35,9 +36,72 @@ const stepShape = z.object({
 	deltaY: z.number().optional().describe('For scroll: vertical wheel delta (px).'),
 	delayMs: z.number().optional().describe('For type: per-keystroke delay (ms).'),
 	timeoutMs: z.number().optional().describe('Per-action timeout (ms). Default 8000.'),
+	waitUntil: z.enum([ 'load', 'domcontentloaded', 'networkidle', 'commit' ]).optional().describe('For goto: Playwright waitUntil. Default load.'),
+	networkIdle: z.boolean().optional().describe('For goto: wait for networkidle after navigation. Default true. Set false for apps that keep sockets open.'),
 	dwellMs: z.number().optional().describe('How long to stay after the action (ms) — also how long the caption lingers.'),
 	optional: z.boolean().optional().describe('If true, a failing action is skipped instead of aborting.'),
 });
+
+const textRowShape = z.object({
+	title: z.string().optional().describe('Short row title.'),
+	label: z.string().optional().describe('Alias for title.'),
+	body: z.string().optional().describe('Supporting text.'),
+	text: z.string().optional().describe('Alias for body.'),
+	value: z.string().optional().describe('Alias for body, or right-side value when used in stage rows.'),
+});
+
+const presentationSceneShape = z.object({
+	eyebrow: z.string().optional().describe('Small uppercase label above the slide title.'),
+	title: z.string().describe('Main slide title.'),
+	caption: z.string().optional().describe('Burned-in subtitle and .srt text. Defaults to title.'),
+	narration: z.string().optional().describe('Spoken line for TTS when it should differ from the on-screen caption.'),
+	durationMs: z.number().optional().describe('Minimum scene duration. If TTS is enabled, the scene is held until narration finishes.'),
+	dwellMs: z.number().optional().describe('Alias for durationMs.'),
+	metric: z.object({
+		value: z.string().optional().describe('Large left-card value, e.g. "1 SDK".'),
+		big: z.string().optional().describe('Alias for value.'),
+		label: z.string().optional().describe('Left-card description.'),
+		tags: z.array(z.string()).optional().describe('Small pills shown under the metric.'),
+	}).optional(),
+	points: z.array(textRowShape).optional().describe('Main slide rows. Up to four are rendered.'),
+	actions: z.array(textRowShape).optional().describe('Right-side action tour rows. Defaults to the first points.'),
+	code: z.string().optional().describe('Code block to show in the main slide panel instead of point rows.'),
+	stage: z.object({
+		kind: z.enum([ 'demo', 'video', 'mock-app', 'image', 'terminal' ]).optional().describe('Right-stage visual type. Use demo or omit stage in at least one scene so the real recorded product flow is visible.'),
+		image: z.string().optional().describe('Absolute/relative path, file://, data URL, or http(s) image used when kind=image.'),
+		video: z.string().optional().describe('Absolute/relative path, file://, data URL, or http(s) video used when kind=video.'),
+		title: z.string().optional().describe('Mock app headline.'),
+		subtitle: z.string().optional().describe('Mock app supporting text.'),
+		code: z.string().optional().describe('Terminal code when kind=terminal.'),
+		rows: z.array(z.object({ label: z.string(), value: z.string() })).optional().describe('Mock app key/value rows.'),
+		focus: z.object({
+			left: z.number().describe('Focus rectangle left as percent of the device width.'),
+			top: z.number().describe('Focus rectangle top as percent of the device height.'),
+			width: z.number().describe('Focus rectangle width percent.'),
+			height: z.number().describe('Focus rectangle height percent.'),
+		}).optional().describe('Animated focus ring over the right-side stage.'),
+	}).optional(),
+});
+
+const presentationDemoShape = z.object({
+	baseUrl: z.string().optional().describe('Base URL so demo goto steps can use relative paths.'),
+	steps: z.array(stepShape).min(1).describe('Real Playwright browser steps to operate the product being demonstrated. Required: presentation demos must not be slide-only.'),
+	viewport: z.object({ width: z.number(), height: z.number() }).optional().describe('Real demo browser size. Default 1440x900.'),
+	headless: z.boolean().optional().describe('Run the real demo browser headless. Default true.'),
+	channel: z.string().optional().describe('Browser channel for the real demo, e.g. chrome.'),
+}).describe('Real product/browser demo to record and embed in the presentation.');
+
+const brandColorsShape = z.object({
+	primary: z.string().describe('Project/company primary color, e.g. #0057B8. Required for presentation demos.'),
+	accent: z.string().describe('Project/company accent color, e.g. #E1251B. Required for presentation demos.'),
+	ink: z.string().optional().describe('Main text color.'),
+	muted: z.string().optional().describe('Secondary text color.'),
+	paper: z.string().optional().describe('Card/background paper color.'),
+	background: z.string().optional().describe('Page background color.'),
+	dark: z.string().optional().describe('Dark panel color.'),
+	captionBg: z.string().optional().describe('Subtitle bar background.'),
+	captionColor: z.string().optional().describe('Subtitle text color.'),
+}).describe('Project/company colors. Required so generated demos are branded, not generic.');
 
 server.registerTool(
 	'record_tutorial',
@@ -78,6 +142,48 @@ server.registerTool(
 				isError: true,
 				content: [ { type: 'text', text: `❌ ${err.message}` } ],
 			};
+		}
+	},
+);
+
+server.registerTool(
+	'record_presentation_demo',
+	{
+		title: 'Record a branded presentation with a real product demo',
+		description:
+			'Creates a polished 16:9 product presentation, but always operates a real Playwright browser demo and embeds that recording in the stage. Do not use for slide-only videos. Provide demo.steps plus brand.colors so the output uses the company/project colors.',
+		inputSchema: {
+			output: z.string().describe('Path to the output .mp4 file.'),
+			scenes: z.array(presentationSceneShape).min(1).describe('Storyboard scenes. Each scene becomes one animated presentation segment.'),
+			demo: presentationDemoShape.describe('Required real product demo. The tool records these steps and embeds the resulting browser video into the presentation.'),
+			size: z.object({ width: z.number(), height: z.number() }).optional().describe('Video size. Default 1920x1080.'),
+			brand: z.object({
+				name: z.string().optional().describe('Brand shown in the top-left.'),
+				mark: z.string().optional().describe('One-letter/symbol mark.'),
+				tag: z.string().optional().describe('Top-right pill text.'),
+				colors: brandColorsShape,
+			}).describe('Project/company brand. Required so the presentation uses project colors.'),
+			assetBaseDir: z.string().optional().describe('Base directory for relative stage.image paths. Default: MCP process cwd.'),
+			headless: z.boolean().optional().describe('Run Chromium headless. Default true.'),
+			channel: z.string().optional().describe('Browser channel, e.g. "chrome".'),
+			srt: z.string().optional().describe('Custom path for the .srt sidecar. Default: <output>.captions.srt.'),
+			tts: ttsShape.optional(),
+			music: z.union([ z.boolean(), z.object({
+				file: z.string().optional().describe('Local music bed to loop under the narration.'),
+				generate: z.string().optional().describe('ElevenLabs sound-generation prompt. Falls back to a synth bed if unavailable.'),
+				prompt: z.string().optional().describe('Alias for generate.'),
+				volumeDb: z.number().optional().describe('Music volume. Default -22 dB.'),
+				duck: z.boolean().optional().describe('Duck music under narration. Default true.'),
+				apiKey: z.string().optional().describe('ElevenLabs API key override for sound generation.'),
+			}) ]).optional().describe('Optional background music bed.'),
+		},
+	},
+	async (args) => {
+		try {
+			const result = await recordPresentationDemo(args);
+			return { content: [ { type: 'text', text: `✅ Presentation demo recorded.\n${JSON.stringify(result, null, 2)}` } ] };
+		} catch(err) {
+			return { isError: true, content: [ { type: 'text', text: `❌ ${err.message}` } ] };
 		}
 	},
 );

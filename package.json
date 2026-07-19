@@ -1,6 +1,6 @@
 {
   "name": "screenwright",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "MCP server that records narrated, subtitled tutorial videos by driving a browser with Playwright — captions burned into the video + an .srt sidecar.",
   "type": "module",
   "bin": {
@@ -10,11 +10,13 @@
   "exports": {
     ".": "./src/index.js",
     "./recorder": "./src/recorder.js",
-    "./android": "./src/android.js"
+    "./android": "./src/android.js",
+    "./presentation": "./src/presentation.js"
   },
   "files": [
     "src",
     "examples",
+    "scripts",
     "README.md",
     "LICENSE"
   ],

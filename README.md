@@ -14,6 +14,7 @@ steps[]  ──►  Playwright drives the browser  ──►  caption overlay sy
 ## ✨ Features
 
 - **Scripted walkthroughs** — `goto`, `click`, `fill`, `type`, `press`, `hover`, `scroll`, `wait`.
+- **Presentation demos** — generated 16:9 product tours with slide content, right-side action panel, zooms, transitions, subtitles and optional voice-over.
 - **Synced subtitles** — attach a `caption` to any step; it's burned into the video and written to a timed `.srt`.
 - **Real voice-over (optional)** — turn captions into a spoken narration with **ElevenLabs** or **OpenAI** TTS. Each line is pre-synthesized and the screen is held while it plays, so audio stays perfectly synced to the subtitles. Configure once via env.
 - **Self-contained output** — bundled `ffmpeg` (via `ffmpeg-static`) produces a clean H.264 `.mp4`.
@@ -73,6 +74,94 @@ Then just ask your assistant to record a tutorial — it calls the **`record_tut
 
 **Step** = `{ caption?, narration?, action, url?, selector?, text?, key?, deltaY?, delayMs?, timeoutMs?, dwellMs?, optional? }`.
 `selector` is any Playwright selector — CSS, `text=…`, `xpath=…`, or `:has-text(…)`.
+
+### Tool: `record_presentation_demo` 🧑‍🏫
+
+Use this when you want the polished "product tour / launch presentation" format around a real browser walkthrough. This tool is intentionally **not slide-only**: it first drives the real product with Playwright, records that browser flow, then embeds the recorded demo inside the presentation stage.
+
+- left side: title, metric card, bullets or code
+- right side: real operated product demo, plus optional app/image/terminal scenes
+- bottom: burned-in subtitle bar + `.srt`
+- optional: ElevenLabs/OpenAI voice-over and background music
+
+| Field | Type | Notes |
+|---|---|---|
+| `output` | string | Path to the output `.mp4`. |
+| `scenes` | scene[] | Storyboard scenes. |
+| `demo` | object | **Required.** Real Playwright steps that operate the product. |
+| `size` | `{width,height}`? | Default `1920×1080`. |
+| `brand` | object | `{ name, mark, tag, colors }` for the top bar and theme. |
+| `brand.colors` | object | **Required.** `{ primary, accent, ink?, muted?, paper?, background?, dark?, captionBg?, captionColor? }`. |
+| `assetBaseDir` | string? | Base directory for relative image paths. |
+| `tts` | object? | Same TTS config as the other tools. |
+| `music` | bool/object? | Optional looped music bed, ducked under narration. |
+| `srt` | string? | Custom `.srt` path. |
+
+**Demo** = `{ baseUrl?, steps, viewport?, headless?, channel? }`, where `steps[]` uses the same browser actions as `record_tutorial`.
+
+If `demo.steps` is missing, the tool fails. If `brand.colors.primary` or `brand.colors.accent` is missing, the tool fails. At least one scene must use `stage.kind: "demo"` or omit `stage`, otherwise the tool fails because the real operated product demo would not be visible. This keeps generated demos grounded in the real product and the project's visual identity.
+
+**Scene** = `{ eyebrow?, title, caption?, narration?, durationMs?, metric?, points?, actions?, code?, stage? }`.
+
+`stage.kind` can be:
+
+- `demo` — show the real browser demo recorded from `demo.steps`
+- `video` — show a provided video file
+- `mock-app` — generated app-like phone panel
+- `image` — show a real screenshot/image, with optional focus ring
+- `terminal` — show command/code output in the right panel
+
+Example:
+
+```json
+{
+  "output": "out/presentation-demo.mp4",
+  "brand": {
+    "name": "My SDK",
+    "mark": "M",
+    "tag": "Product tour",
+    "colors": { "primary": "#0057B8", "accent": "#E1251B" }
+  },
+  "demo": {
+    "baseUrl": "http://localhost:3000",
+    "steps": [
+      { "action": "goto", "url": "/", "caption": "Open the app.", "networkIdle": false },
+      { "action": "click", "selector": "text=Start", "dwellMs": 1000 }
+    ]
+  },
+  "scenes": [
+    {
+      "eyebrow": "Launch",
+      "title": "My SDK turns a complex workflow into one API",
+      "caption": "My SDK turns a complex workflow into one API.",
+      "metric": {
+        "value": "1 API",
+        "label": "Install, connect, execute, and show receipts.",
+        "tags": ["SDK", "Flutter", "MCP"]
+      },
+      "points": [
+        { "title": "Install", "body": "Add the package." },
+        { "title": "Connect", "body": "Open the wallet flow." },
+        { "title": "Execute", "body": "Send the transaction." },
+        { "title": "Receipt", "body": "Show status and support states." }
+      ],
+      "actions": [
+        { "title": "Introduce", "body": "Start with the value." },
+        { "title": "Show flow", "body": "Highlight the active action." },
+        { "title": "Export", "body": "Return MP4 and SRT." }
+      ],
+      "stage": {
+        "kind": "demo",
+        "title": "Reference app",
+        "subtitle": "The right side shows the operated app."
+      }
+    }
+  ]
+}
+```
+
+From Node: `import { recordPresentationDemo } from 'screenwright/presentation'`.
+Run the local example with `node scripts/run-presentation-example.js`.
 
 ### Tool: `record_android_tutorial` 📱
 
