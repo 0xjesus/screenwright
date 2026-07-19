@@ -159,7 +159,22 @@ function normalizePresentationLayout(layout = {}) {
 		demoFit: allowedFit.has(layout.demoFit) ? layout.demoFit : (mode === 'demo-fullscreen' ? 'contain' : 'cover'),
 		syncToDemo: layout.syncToDemo ?? mode === 'demo-fullscreen',
 		demoLoop: layout.demoLoop ?? mode !== 'demo-fullscreen',
+		protectDemo: layout.protectDemo ?? mode === 'demo-fullscreen',
+		pauseDemoDuringNonDemo: layout.pauseDemoDuringNonDemo ?? mode === 'demo-fullscreen',
+		safeArea: normalizeSafeArea(layout.safeArea, mode),
 		defaultSceneDurationMs: positiveNumberOrNull(layout.defaultSceneDurationMs),
+	};
+}
+
+function normalizeSafeArea(safeArea = {}, mode) {
+	const defaults = mode === 'demo-fullscreen'
+		? { top: 64, right: 0, bottom: 118, left: 0 }
+		: { top: 0, right: 0, bottom: 0, left: 0 };
+	return {
+		top: nonNegativeNumber(safeArea.top, defaults.top),
+		right: nonNegativeNumber(safeArea.right, defaults.right),
+		bottom: nonNegativeNumber(safeArea.bottom, defaults.bottom),
+		left: nonNegativeNumber(safeArea.left, defaults.left),
 	};
 }
 
@@ -172,6 +187,11 @@ function clampNumber(value, min, max) {
 function positiveNumberOrNull(value) {
 	const n = Number(value);
 	return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+function nonNegativeNumber(value, fallback) {
+	const n = Number(value);
+	return Number.isFinite(n) && n >= 0 ? n : fallback;
 }
 
 function normalizeBrand(brand) {
@@ -412,6 +432,7 @@ function htmlForPresentation({ size, brand, scenes, totalDurationMs, layout = no
       --accent:${c.accent}; --near:${c.primary}; --near-dark:${c.primary}; --dark:${c.dark}; --bg:${c.background};
       --caption-bg:${c.captionBg}; --caption-color:${c.captionColor};
       --fade:1; --p:0; --pulse:0; --global:0; --zoom:1; --pan:0px; --demo-coverage:${Math.round(layout.demoCoverage * 100)}%;
+      --demo-safe-top:${Math.round(layout.safeArea.top)}px; --demo-safe-right:${Math.round(layout.safeArea.right)}px; --demo-safe-bottom:${Math.round(layout.safeArea.bottom)}px; --demo-safe-left:${Math.round(layout.safeArea.left)}px;
     }
     *{box-sizing:border-box}
     body{margin:0;width:${size.width}px;height:${size.height}px;overflow:hidden;color:var(--ink);font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:linear-gradient(90deg,rgba(23,23,23,.035) 1px,transparent 1px),linear-gradient(0deg,rgba(23,23,23,.035) 1px,transparent 1px),linear-gradient(135deg,var(--bg) 0%,var(--paper) 52%,#ffffff 100%);background-size:48px 48px,48px 48px,auto}
@@ -483,6 +504,10 @@ function htmlForPresentation({ size, brand, scenes, totalDurationMs, layout = no
     .layout-demo-fullscreen .persistentDemo{position:absolute;inset:0;z-index:1;display:none;background:#050606}
     .layout-demo-fullscreen.show-persistent-demo .persistentDemo{display:block}
     .layout-demo-fullscreen .persistentDemo video{width:100%;height:100%;display:block;object-fit:contain;object-position:center top;background:#050606}
+    .layout-demo-fullscreen.protect-demo .persistentDemo{inset:auto;top:var(--demo-safe-top);right:var(--demo-safe-right);bottom:var(--demo-safe-bottom);left:var(--demo-safe-left)}
+    .layout-demo-fullscreen.protect-demo .topbar{top:0;height:var(--demo-safe-top);align-items:center}
+    .layout-demo-fullscreen.protect-demo.show-persistent-demo .deck{display:none}
+    .layout-demo-fullscreen.protect-demo.show-persistent-demo .subtitle{bottom:14px;left:56px;right:56px;min-height:calc(var(--demo-safe-bottom) - 28px);padding:12px 24px 16px;border-radius:10px}
     .layout-demo-fullscreen .device.full-device{position:absolute;inset:0;width:var(--demo-coverage);height:var(--demo-coverage);max-width:100%;max-height:100%;margin:auto;border-radius:0;padding:0;background:#050606;box-shadow:none;transform:none!important}
     .layout-demo-fullscreen .device.full-device img,.layout-demo-fullscreen .device.full-device video{border-radius:0;object-fit:contain;object-position:center top}
     .layout-demo-fullscreen .terminal{width:min(1540px,calc(100% - 120px));margin:96px auto 0;border-radius:12px;transform:none!important}
@@ -503,7 +528,7 @@ function htmlForPresentation({ size, brand, scenes, totalDurationMs, layout = no
     .layout-demo-fullscreen.overlay-none .topbar,.layout-demo-fullscreen.overlay-none .subtitle{display:none}
   </style>
 </head>
-<body class="layout-${layout.mode} overlay-${layout.overlay}">
+<body class="layout-${layout.mode} overlay-${layout.overlay}${layout.protectDemo ? ' protect-demo' : ''}">
   <div class="frame">
     <div class="persistentDemo" id="persistentDemo"></div>
     <div class="topbar"><div class="brand"><div class="mark" id="mark"></div><div id="brand"></div></div><div class="tag" id="tag"></div></div>
@@ -528,9 +553,17 @@ function htmlForPresentation({ size, brand, scenes, totalDurationMs, layout = no
     function render(scene){
       const usePersistentDemo = data.layout.mode === 'demo-fullscreen' && data.demoVideoUrl && scene.stage && scene.stage.kind === 'video' && scene.stage.video === data.demoVideoUrl;
       document.body.classList.toggle('show-persistent-demo', Boolean(usePersistentDemo));
+      updatePersistentDemoPlayback(usePersistentDemo);
       sceneEl.innerHTML =
         '<section class="deck"><div><div class="eyebrow">'+esc(scene.eyebrow)+'</div><h1>'+titleHtml(scene.title)+'</h1></div><div class="content">'+metric(scene)+main(scene)+'</div></section>' +
         (usePersistentDemo ? '' : tour(scene));
+    }
+    function updatePersistentDemoPlayback(usePersistentDemo){
+      if(!data.layout.pauseDemoDuringNonDemo) return;
+      const video = persistentDemoEl.querySelector('video');
+      if(!video) return;
+      if(usePersistentDemo) video.play().catch(()=>{});
+      else video.pause();
     }
     function metric(scene){
       const m = scene.metric || {};

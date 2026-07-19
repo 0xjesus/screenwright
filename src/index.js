@@ -6,7 +6,7 @@ import { recordTutorial } from './recorder.js';
 import { recordAndroidTutorial } from './android.js';
 import { recordPresentationDemo } from './presentation.js';
 
-const server = new McpServer({ name: 'screenwright', version: '0.1.2' });
+const server = new McpServer({ name: 'screenwright', version: '0.1.3' });
 
 // Optional voice-over. Configure once via the MCP env (SCREENWRIGHT_TTS_PROVIDER +
 // ELEVENLABS_API_KEY/VOICE_ID/MODEL or OPENAI_API_KEY/TTS_VOICE/TTS_MODEL); pass this
@@ -100,6 +100,14 @@ const presentationLayoutShape = z.object({
 	demoFit: z.enum([ 'contain', 'cover' ]).optional().describe('How the real demo video fits inside the stage. contain preserves the full screen; cover fills and may crop.'),
 	syncToDemo: z.boolean().optional().describe('If true, the first demo scene is stretched to the raw demo recording length so long demos are visible once. Default true for demo-fullscreen.'),
 	demoLoop: z.boolean().optional().describe('Whether demo video loops inside scenes. Default false for demo-fullscreen, true for split.'),
+	protectDemo: z.boolean().optional().describe('When true, explanatory UI is placed in reserved safe areas and never overlays the real demo screen. Default true for demo-fullscreen.'),
+	pauseDemoDuringNonDemo: z.boolean().optional().describe('When true, pauses the persistent real demo while technical/table/diagram scenes are shown, then resumes where it left off. Default true for demo-fullscreen.'),
+	safeArea: z.object({
+		top: z.number().optional().describe('Reserved top pixels outside the real demo screen. Default 64 in demo-fullscreen.'),
+		right: z.number().optional().describe('Reserved right pixels outside the real demo screen. Default 0.'),
+		bottom: z.number().optional().describe('Reserved bottom pixels outside the real demo screen. Default 118 in demo-fullscreen.'),
+		left: z.number().optional().describe('Reserved left pixels outside the real demo screen. Default 0.'),
+	}).optional().describe('Safe area reserved for branding/captions so they do not cover the real demo.'),
 	defaultSceneDurationMs: z.number().optional().describe('Default scene duration when a scene does not set durationMs/dwellMs. Useful for longer narrated demos.'),
 }).describe('Presentation layout. Use mode=demo-fullscreen for desktop walkthroughs where the real product screen should dominate the video.');
 

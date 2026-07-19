@@ -49,12 +49,23 @@ test('demo-fullscreen layout renders the real demo video as the full stage', () 
 		],
 	});
 
-	assert.match(html, /class="layout-demo-fullscreen overlay-compact"/);
+	assert.match(html, /class="layout-demo-fullscreen overlay-compact protect-demo"/);
 	assert.match(html, /--demo-coverage:100%/);
+	assert.match(html, /protect-demo/);
+	assert.match(html, /--demo-safe-top:64px/);
+	assert.match(html, /--demo-safe-bottom:118px/);
 	assert.match(html, /id="persistentDemo"/);
 	assert.match(html, /show-persistent-demo/);
+	assert.match(html, /\.protect-demo\.show-persistent-demo \.deck\{display:none\}/);
+	assert.equal(layout.pauseDemoDuringNonDemo, true);
+	assert.match(html, /video\.pause\(\)/);
 	assert.match(html, /'device full-device'/);
 	assert.match(html, /s\.loop === false \? '' : ' loop'/);
+});
+
+test('demo-fullscreen protection can be disabled explicitly for edge-to-edge exports', () => {
+	const layout = __test__.normalizePresentationLayout({ mode: 'demo-fullscreen', protectDemo: false });
+	assert.equal(layout.protectDemo, false);
 });
 
 test('syncToDemo stretches the first demo scene so long real demos are visible once', () => {

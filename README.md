@@ -109,8 +109,11 @@ For long desktop demos, set:
     "overlay": "compact",
     "demoCoverage": 1,
     "demoFit": "contain",
+    "protectDemo": true,
+    "safeArea": { "top": 64, "bottom": 118 },
     "syncToDemo": true,
     "demoLoop": false,
+    "pauseDemoDuringNonDemo": true,
     "defaultSceneDurationMs": 12000
   },
   "demo": {
@@ -125,7 +128,7 @@ For long desktop demos, set:
 }
 ```
 
-`demo-fullscreen` is the desktop walkthrough mode: the operated browser recording becomes the main canvas instead of a small right-side device. Keep `demoFit: "contain"` when every pixel of the app matters; use `"cover"` only when cropping is acceptable. `syncToDemo: true` stretches the first demo scene to the raw recording length so a long real flow is visible once instead of being cut or looped.
+`demo-fullscreen` is the desktop walkthrough mode: the operated browser recording becomes the main canvas instead of a small right-side device. By default it uses `protectDemo: true`, reserving safe areas for branding and captions so explanatory UI never covers the real product screen. It also defaults `pauseDemoDuringNonDemo: true`, so technical/table/diagram scenes can appear between demo segments and the real demo resumes where it left off. Keep `demoFit: "contain"` when every pixel of the app matters; use `"cover"` only when cropping is acceptable. `syncToDemo: true` stretches the first demo scene to the raw recording length so a long real flow is visible once instead of being cut or looped.
 
 If `demo.steps` is missing, the tool fails. If `brand.colors.primary` or `brand.colors.accent` is missing, the tool fails. At least one scene must use `stage.kind: "demo"` or omit `stage`, otherwise the tool fails because the real operated product demo would not be visible. This keeps generated demos grounded in the real product and the project's visual identity.
 
