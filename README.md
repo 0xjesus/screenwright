@@ -90,6 +90,7 @@ Use this when you want the polished "product tour / launch presentation" format 
 | `scenes` | scene[] | Storyboard scenes. |
 | `demo` | object | **Required.** Real Playwright steps that operate the product. |
 | `size` | `{width,height}`? | Default `1920×1080`. |
+| `layout` | object? | Presentation layout. Use `{ "mode": "demo-fullscreen", "demoCoverage": 1 }` when the real desktop app should fill the video. |
 | `brand` | object | `{ name, mark, tag, colors }` for the top bar and theme. |
 | `brand.colors` | object | **Required.** `{ primary, accent, ink?, muted?, paper?, background?, dark?, captionBg?, captionColor? }`. |
 | `assetBaseDir` | string? | Base directory for relative image paths. |
@@ -97,7 +98,34 @@ Use this when you want the polished "product tour / launch presentation" format 
 | `music` | bool/object? | Optional looped music bed, ducked under narration. |
 | `srt` | string? | Custom `.srt` path. |
 
-**Demo** = `{ baseUrl?, steps, viewport?, headless?, channel? }`, where `steps[]` uses the same browser actions as `record_tutorial`.
+**Demo** = `{ baseUrl?, steps, viewport?, headless?, channel?, minDurationMs?, finalHoldMs? }`, where `steps[]` uses the same browser actions as `record_tutorial`.
+
+For long desktop demos, set:
+
+```json
+{
+  "layout": {
+    "mode": "demo-fullscreen",
+    "overlay": "compact",
+    "demoCoverage": 1,
+    "demoFit": "contain",
+    "syncToDemo": true,
+    "demoLoop": false,
+    "defaultSceneDurationMs": 12000
+  },
+  "demo": {
+    "viewport": { "width": 1920, "height": 1080 },
+    "minDurationMs": 120000,
+    "finalHoldMs": 4000,
+    "steps": [
+      { "action": "goto", "url": "/SpareParts/LandingRequests/Window", "dwellMs": 3000 },
+      { "action": "click", "selector": ".sp-window-open-client", "dwellMs": 5000 }
+    ]
+  }
+}
+```
+
+`demo-fullscreen` is the desktop walkthrough mode: the operated browser recording becomes the main canvas instead of a small right-side device. Keep `demoFit: "contain"` when every pixel of the app matters; use `"cover"` only when cropping is acceptable. `syncToDemo: true` stretches the first demo scene to the raw recording length so a long real flow is visible once instead of being cut or looped.
 
 If `demo.steps` is missing, the tool fails. If `brand.colors.primary` or `brand.colors.accent` is missing, the tool fails. At least one scene must use `stage.kind: "demo"` or omit `stage`, otherwise the tool fails because the real operated product demo would not be visible. This keeps generated demos grounded in the real product and the project's visual identity.
 

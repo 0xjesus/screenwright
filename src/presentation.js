@@ -10,6 +10,7 @@ import { resolveTts, synthesizeLine, mixNarration } from './tts.js';
 import { mixMusic, synthAmbientBed, generateMusicEleven } from './edit.js';
 
 const DEFAULT_SIZE = { width: 1920, height: 1080 };
+const DEFAULT_DEMO_VIEWPORT = { width: 1440, height: 900 };
 
 /**
  * Render a polished presentation-style product demo from a storyboard.
@@ -39,6 +40,7 @@ export async function recordPresentationDemo(opts = {}) {
 		tts,
 		music,
 		assetBaseDir = process.cwd(),
+		layout,
 	} = opts;
 
 	if(!output) throw new Error('`output` (path to .mp4) is required');
@@ -57,8 +59,12 @@ export async function recordPresentationDemo(opts = {}) {
 	mkdirSync(dirname(outAbs), { recursive: true });
 	const tmp = mkdtempSync(join(tmpdir(), 'screenwright-presentation-'));
 	const normalizedBrand = normalizeBrand(brand);
+	const normalizedLayout = normalizePresentationLayout(layout);
 	const demoClip = await recordDemoClip({
-		demo,
+		demo: {
+			...demo,
+			viewport: demo.viewport || (normalizedLayout.mode === 'demo-fullscreen' ? size : DEFAULT_DEMO_VIEWPORT),
+		},
 		tmp,
 		headless: demo.headless ?? headless,
 		channel: demo.channel ?? channel,
@@ -74,7 +80,12 @@ export async function recordPresentationDemo(opts = {}) {
 		}
 	}
 
-	const timeline = buildTimeline(scenes, audioByIndex, ttsCfg);
+	let timeline = buildTimeline(scenes, audioByIndex, ttsCfg, {
+		defaultSceneDurationMs: normalizedLayout.defaultSceneDurationMs,
+	});
+	if(normalizedLayout.syncToDemo) {
+		timeline = stretchTimelineToDemo(timeline, demoClip.durationMs);
+	}
 	const srtAbs = srtPath ? resolve(srtPath) : join(dirname(outAbs), `${basename(outAbs, extname(outAbs))}.captions.srt`);
 	writeFileSync(srtAbs, toSrt(timeline.cues));
 
@@ -82,7 +93,9 @@ export async function recordPresentationDemo(opts = {}) {
 	writeFileSync(htmlPath, htmlForPresentation({
 		size,
 		brand: normalizedBrand,
-		scenes: timeline.scenes.map((scene) => normalizeScene(scene, assetBaseDir, demoClip.url)),
+		layout: normalizedLayout,
+		scenes: timeline.scenes.map((scene) => normalizeScene(scene, assetBaseDir, demoClip.url, normalizedLayout)),
+		demoVideoUrl: demoClip.url,
 		totalDurationMs: timeline.durationMs,
 	}));
 
@@ -129,10 +142,36 @@ export async function recordPresentationDemo(opts = {}) {
 		durationMs: timeline.durationMs,
 		scenes: scenes.length,
 		captions: timeline.cues.length,
-		demo: { video: demoClip.file, steps: demo.steps.length },
+		demo: { video: demoClip.file, steps: demo.steps.length, durationMs: demoClip.durationMs, layout: normalizedLayout.mode },
 		narration: narrationWav ? { provider: ttsCfg.provider, lines: clips.length } : null,
 		music: musicMeta,
 	};
+}
+
+function normalizePresentationLayout(layout = {}) {
+	const mode = layout.mode === 'demo-fullscreen' ? 'demo-fullscreen' : 'split';
+	const allowedOverlay = new Set([ 'deck', 'compact', 'caption-only', 'none' ]);
+	const allowedFit = new Set([ 'contain', 'cover' ]);
+	return {
+		mode,
+		overlay: allowedOverlay.has(layout.overlay) ? layout.overlay : (mode === 'demo-fullscreen' ? 'compact' : 'deck'),
+		demoCoverage: clampNumber(layout.demoCoverage ?? (mode === 'demo-fullscreen' ? 1 : 0.33), 0.5, 1),
+		demoFit: allowedFit.has(layout.demoFit) ? layout.demoFit : (mode === 'demo-fullscreen' ? 'contain' : 'cover'),
+		syncToDemo: layout.syncToDemo ?? mode === 'demo-fullscreen',
+		demoLoop: layout.demoLoop ?? mode !== 'demo-fullscreen',
+		defaultSceneDurationMs: positiveNumberOrNull(layout.defaultSceneDurationMs),
+	};
+}
+
+function clampNumber(value, min, max) {
+	const n = Number(value);
+	if(!Number.isFinite(n)) return min;
+	return Math.max(min, Math.min(max, n));
+}
+
+function positiveNumberOrNull(value) {
+	const n = Number(value);
+	return Number.isFinite(n) && n > 0 ? n : null;
 }
 
 function normalizeBrand(brand) {
@@ -161,20 +200,21 @@ function safeColor(value, fallback) {
 	return /^[#a-zA-Z0-9(),.%\s-]+$/.test(trimmed) ? trimmed : fallback;
 }
 
-function buildTimeline(scenes, audioByIndex, ttsCfg) {
+function buildTimeline(scenes, audioByIndex, ttsCfg, options = {}) {
 	let start = 0;
 	const outScenes = [];
 	const cues = [];
 	for(let i = 0; i < scenes.length; i++) {
 		const scene = scenes[i];
 		const audio = audioByIndex.get(i);
-		const baseMs = scene.durationMs ?? scene.dwellMs ?? 6200;
+		const baseMs = scene.durationMs ?? scene.dwellMs ?? options.defaultSceneDurationMs ?? 6200;
 		const durationMs = Math.max(4200, baseMs, audio ? audio.durationMs + (ttsCfg?.tailPadMs ?? 450) : 0);
 		const caption = String(scene.caption ?? scene.title ?? '').trim();
 		const item = { ...scene, index: i, startMs: start, durationMs };
 		outScenes.push(item);
 		if(caption) {
 			cues.push({
+				sceneIndex: i,
 				start,
 				end: start + durationMs,
 				text: caption,
@@ -186,7 +226,32 @@ function buildTimeline(scenes, audioByIndex, ttsCfg) {
 	return { durationMs: start, scenes: outScenes, cues };
 }
 
-function normalizeScene(scene, assetBaseDir, demoVideoUrl) {
+function stretchTimelineToDemo(timeline, demoDurationMs) {
+	const targetMs = positiveNumberOrNull(demoDurationMs);
+	if(!targetMs) return timeline;
+	const demoSceneIndex = timeline.scenes.findIndex(isDemoScene);
+	if(demoSceneIndex < 0) return timeline;
+	const current = timeline.scenes[demoSceneIndex].durationMs;
+	if(current >= targetMs) return timeline;
+	const delta = targetMs - current;
+	const scenes = timeline.scenes.map((scene, index) => {
+		if(index === demoSceneIndex) return { ...scene, durationMs: targetMs };
+		if(index > demoSceneIndex) return { ...scene, startMs: scene.startMs + delta };
+		return scene;
+	});
+	const cues = timeline.cues.map((cue) => {
+		if(cue.sceneIndex === demoSceneIndex) return { ...cue, end: cue.end + delta };
+		if(cue.sceneIndex > demoSceneIndex) return { ...cue, start: cue.start + delta, end: cue.end + delta };
+		return cue;
+	});
+	return { durationMs: timeline.durationMs + delta, scenes, cues };
+}
+
+function isDemoScene(scene) {
+	return !scene.stage || !scene.stage.kind || scene.stage.kind === 'demo';
+}
+
+function normalizeScene(scene, assetBaseDir, demoVideoUrl, layout) {
 	const points = Array.isArray(scene.points) ? scene.points : [];
 	const actions = Array.isArray(scene.actions) && scene.actions.length ? scene.actions : points.slice(0, 3);
 	const stage = scene.stage && Object.keys(scene.stage).length
@@ -200,7 +265,7 @@ function normalizeScene(scene, assetBaseDir, demoVideoUrl) {
 		points: points.map(normalizeTextRow),
 		actions: actions.map(normalizeTextRow),
 		code: scene.code || '',
-		stage: normalizeStage(stage, assetBaseDir, demoVideoUrl),
+		stage: normalizeStage(stage, assetBaseDir, demoVideoUrl, layout),
 		index: scene.index,
 		startMs: scene.startMs,
 		durationMs: scene.durationMs,
@@ -212,12 +277,16 @@ function normalizeTextRow(row) {
 	return { title: row.title || row.label || '', body: row.body || row.text || row.value || '' };
 }
 
-function normalizeStage(stage, assetBaseDir, demoVideoUrl) {
+function normalizeStage(stage, assetBaseDir, demoVideoUrl, layout) {
 	const kind = stage.kind || (stage.image ? 'image' : 'mock-app');
+	const isDemo = kind === 'demo';
 	return {
-		kind: kind === 'demo' ? 'video' : kind,
+		kind: isDemo ? 'video' : kind,
 		image: stage.image ? assetUrl(stage.image, assetBaseDir) : '',
-		video: kind === 'demo' ? demoVideoUrl : (stage.video ? assetUrl(stage.video, assetBaseDir) : ''),
+		video: isDemo ? demoVideoUrl : (stage.video ? assetUrl(stage.video, assetBaseDir) : ''),
+		loop: isDemo ? layout.demoLoop : stage.loop !== false,
+		fit: stage.fit || layout.demoFit,
+		full: isDemo && layout.mode === 'demo-fullscreen',
 		title: stage.title || 'Product demo',
 		subtitle: stage.subtitle || 'A guided tour with synced narration.',
 		code: stage.code || '',
@@ -257,7 +326,7 @@ async function recordHtml({ htmlPath, tmp, size, durationMs, headless, channel }
 async function recordDemoClip({ demo, tmp, headless, channel }) {
 	const rawDir = join(tmp, 'real-demo');
 	mkdirSync(rawDir, { recursive: true });
-	const viewport = demo.viewport || { width: 1440, height: 900 };
+	const viewport = demo.viewport || DEFAULT_DEMO_VIEWPORT;
 	const browser = await chromium.launch({ headless, channel });
 	const context = await browser.newContext({
 		viewport,
@@ -266,6 +335,7 @@ async function recordDemoClip({ demo, tmp, headless, channel }) {
 	});
 	const page = await context.newPage();
 	const video = page.video();
+	const startedAt = Date.now();
 	for(const step of demo.steps) {
 		try {
 			await runDemoAction(page, step, demo.baseUrl);
@@ -274,6 +344,9 @@ async function recordDemoClip({ demo, tmp, headless, channel }) {
 		}
 		if(step.action !== 'wait' && step.dwellMs) await page.waitForTimeout(step.dwellMs);
 	}
+	const elapsedMs = Date.now() - startedAt;
+	const holdMs = Math.max(demo.finalHoldMs ?? 0, (demo.minDurationMs ?? 0) - elapsedMs);
+	if(holdMs > 0) await page.waitForTimeout(holdMs);
 	await page.close();
 	await context.close();
 	const webm = video ? await video.path() : null;
@@ -281,7 +354,7 @@ async function recordDemoClip({ demo, tmp, headless, channel }) {
 	const demoVideo = join(tmp, 'real-demo.webm');
 	copyFileSync(webm, demoVideo);
 	await browser.close();
-	return { file: demoVideo, url: pathToFileURL(demoVideo).href };
+	return { file: demoVideo, url: pathToFileURL(demoVideo).href, durationMs: Date.now() - startedAt };
 }
 
 async function runDemoAction(page, step, baseUrl) {
@@ -325,8 +398,8 @@ function resolveDemoUrl(url, baseUrl) {
 	return url;
 }
 
-function htmlForPresentation({ size, brand, scenes, totalDurationMs }) {
-	const data = JSON.stringify({ brand, scenes, totalDurationMs });
+function htmlForPresentation({ size, brand, scenes, totalDurationMs, layout = normalizePresentationLayout(), demoVideoUrl = '' }) {
+	const data = JSON.stringify({ brand, scenes, totalDurationMs, layout, demoVideoUrl });
 	const c = brand.colors;
 	return `<!doctype html>
 <html>
@@ -338,7 +411,7 @@ function htmlForPresentation({ size, brand, scenes, totalDurationMs }) {
       --ink:${c.ink}; --muted:${c.muted}; --paper:${c.paper}; --line:#dce3dc;
       --accent:${c.accent}; --near:${c.primary}; --near-dark:${c.primary}; --dark:${c.dark}; --bg:${c.background};
       --caption-bg:${c.captionBg}; --caption-color:${c.captionColor};
-      --fade:1; --p:0; --pulse:0; --global:0; --zoom:1; --pan:0px;
+      --fade:1; --p:0; --pulse:0; --global:0; --zoom:1; --pan:0px; --demo-coverage:${Math.round(layout.demoCoverage * 100)}%;
     }
     *{box-sizing:border-box}
     body{margin:0;width:${size.width}px;height:${size.height}px;overflow:hidden;color:var(--ink);font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:linear-gradient(90deg,rgba(23,23,23,.035) 1px,transparent 1px),linear-gradient(0deg,rgba(23,23,23,.035) 1px,transparent 1px),linear-gradient(135deg,var(--bg) 0%,var(--paper) 52%,#ffffff 100%);background-size:48px 48px,48px 48px,auto}
@@ -396,10 +469,43 @@ function htmlForPresentation({ size, brand, scenes, totalDurationMs }) {
     .subtitle{position:absolute;left:190px;right:190px;bottom:28px;z-index:10;min-height:88px;display:flex;align-items:center;justify-content:center;padding:20px 34px 24px;border-radius:22px;background:var(--caption-bg);color:var(--caption-color);font-size:32px;line-height:1.14;font-weight:850;text-align:center;text-shadow:0 2px 0 rgba(0,0,0,.36);border:1px solid rgba(255,255,255,.14);box-shadow:0 20px 58px rgba(0,0,0,.25)}
     .progress{position:absolute;left:0;right:0;bottom:0;height:7px;background:rgba(255,255,255,.10);overflow:hidden;border-bottom-left-radius:22px;border-bottom-right-radius:22px}
     .progress span{display:block;height:100%;width:calc(var(--global) * 100%);background:linear-gradient(90deg,var(--accent),var(--near))}
+    body.layout-demo-fullscreen{background:#050606;color:#fff}
+    .layout-demo-fullscreen .frame{padding:0;background:#050606}
+    .layout-demo-fullscreen .topbar{position:absolute;top:18px;left:24px;right:24px;height:44px;margin:0;z-index:12;pointer-events:none}
+    .layout-demo-fullscreen .brand{gap:10px;font-size:18px;color:#fff;text-shadow:0 2px 18px rgba(0,0,0,.45)}
+    .layout-demo-fullscreen .mark{width:36px;height:36px;border-radius:8px;box-shadow:none}
+    .layout-demo-fullscreen .tag{padding:7px 10px;border-color:rgba(255,255,255,.22);background:rgba(0,0,0,.45);color:#fff;font-size:12px}
+    .layout-demo-fullscreen .scene{position:absolute;inset:0;z-index:1;display:block;height:100%;opacity:1}
+    .layout-demo-fullscreen.show-persistent-demo .scene{z-index:5;pointer-events:none}
+    .layout-demo-fullscreen .tour{position:absolute;inset:0;padding:0;border:0;border-radius:0;box-shadow:none;background:#050606;transform:none;overflow:hidden}
+    .layout-demo-fullscreen .tour:before,.layout-demo-fullscreen .tourTop,.layout-demo-fullscreen .actions{display:none}
+    .layout-demo-fullscreen .stage{position:absolute;inset:0;padding:0;display:grid;place-items:center}
+    .layout-demo-fullscreen .persistentDemo{position:absolute;inset:0;z-index:1;display:none;background:#050606}
+    .layout-demo-fullscreen.show-persistent-demo .persistentDemo{display:block}
+    .layout-demo-fullscreen .persistentDemo video{width:100%;height:100%;display:block;object-fit:contain;object-position:center top;background:#050606}
+    .layout-demo-fullscreen .device.full-device{position:absolute;inset:0;width:var(--demo-coverage);height:var(--demo-coverage);max-width:100%;max-height:100%;margin:auto;border-radius:0;padding:0;background:#050606;box-shadow:none;transform:none!important}
+    .layout-demo-fullscreen .device.full-device img,.layout-demo-fullscreen .device.full-device video{border-radius:0;object-fit:contain;object-position:center top}
+    .layout-demo-fullscreen .terminal{width:min(1540px,calc(100% - 120px));margin:96px auto 0;border-radius:12px;transform:none!important}
+    .layout-demo-fullscreen .deck{position:absolute;left:26px;bottom:126px;z-index:8;display:block;width:560px;max-width:calc(100% - 52px);padding:16px;border-radius:10px;background:rgba(5,16,30,.82);border:1px solid rgba(255,255,255,.16);box-shadow:0 22px 64px rgba(0,0,0,.34);backdrop-filter:blur(10px);transform:none}
+    .layout-demo-fullscreen .eyebrow{font-size:12px;margin-bottom:8px;color:var(--accent)}
+    .layout-demo-fullscreen h1{font-size:28px;line-height:1.08;color:#fff}
+    .layout-demo-fullscreen .content{display:block;margin-top:14px}
+    .layout-demo-fullscreen .metric{display:none}
+    .layout-demo-fullscreen .card{background:transparent;border:0;border-radius:0;box-shadow:none}
+    .layout-demo-fullscreen .flow{grid-template-columns:1fr;gap:8px;padding:0;height:auto}
+    .layout-demo-fullscreen .row{min-height:0;padding:10px;border-radius:8px;background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.12);grid-template-columns:30px 1fr}
+    .layout-demo-fullscreen .num{width:25px;height:25px;border-radius:6px;background:var(--accent);color:#04111f;font-size:12px}
+    .layout-demo-fullscreen .row strong{font-size:14px;color:#fff;margin-bottom:2px}
+    .layout-demo-fullscreen .row span{font-size:12px;color:rgba(255,255,255,.76)}
+    .layout-demo-fullscreen .code{max-height:360px;overflow:hidden;border-radius:10px;background:rgba(5,16,30,.86);font-size:18px}
+    .layout-demo-fullscreen .subtitle{left:56px;right:56px;bottom:24px;min-height:70px;padding:14px 24px 18px;border-radius:10px;font-size:24px;background:var(--caption-bg)}
+    .layout-demo-fullscreen.overlay-caption-only .deck,.layout-demo-fullscreen.overlay-none .deck{display:none}
+    .layout-demo-fullscreen.overlay-none .topbar,.layout-demo-fullscreen.overlay-none .subtitle{display:none}
   </style>
 </head>
-<body>
+<body class="layout-${layout.mode} overlay-${layout.overlay}">
   <div class="frame">
+    <div class="persistentDemo" id="persistentDemo"></div>
     <div class="topbar"><div class="brand"><div class="mark" id="mark"></div><div id="brand"></div></div><div class="tag" id="tag"></div></div>
     <main class="scene" id="scene"></main>
     <div class="subtitle"><span id="caption"></span><div class="progress"><span></span></div></div>
@@ -408,17 +514,23 @@ function htmlForPresentation({ size, brand, scenes, totalDurationMs }) {
     const data = ${data};
     const sceneEl = document.getElementById('scene');
     const captionEl = document.getElementById('caption');
+    const persistentDemoEl = document.getElementById('persistentDemo');
     document.getElementById('mark').textContent = data.brand.mark;
     document.getElementById('brand').textContent = data.brand.name;
     document.getElementById('tag').textContent = data.brand.tag;
+    if(data.layout.mode === 'demo-fullscreen' && data.demoVideoUrl){
+      persistentDemoEl.innerHTML = '<video src="'+esc(data.demoVideoUrl)+'" autoplay muted'+(data.layout.demoLoop ? ' loop' : '')+' playsinline style="object-fit:'+esc(data.layout.demoFit || 'contain')+'"></video>';
+    }
     let current = -1;
     const start = performance.now() + 300;
     function esc(v){return String(v ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
     function titleHtml(v){return esc(v).replace(/near_dart|NEAR Intents|Screenwright/g,m=>'<span class="accent">'+m+'</span>')}
     function render(scene){
+      const usePersistentDemo = data.layout.mode === 'demo-fullscreen' && data.demoVideoUrl && scene.stage && scene.stage.kind === 'video' && scene.stage.video === data.demoVideoUrl;
+      document.body.classList.toggle('show-persistent-demo', Boolean(usePersistentDemo));
       sceneEl.innerHTML =
         '<section class="deck"><div><div class="eyebrow">'+esc(scene.eyebrow)+'</div><h1>'+titleHtml(scene.title)+'</h1></div><div class="content">'+metric(scene)+main(scene)+'</div></section>' +
-        tour(scene);
+        (usePersistentDemo ? '' : tour(scene));
     }
     function metric(scene){
       const m = scene.metric || {};
@@ -436,11 +548,12 @@ function htmlForPresentation({ size, brand, scenes, totalDurationMs }) {
     }
     function stage(s){
       if(s.kind === 'terminal') return '<div class="terminal"><div class="bar"><span></span><span></span><span></span></div><pre>'+esc(s.code)+'</pre></div>';
-      if(s.kind === 'video' && s.video) return '<div class="device"><video src="'+esc(s.video)+'" autoplay muted loop playsinline></video>'+focus(s.focus)+'</div>';
-      if(s.kind === 'image' && s.image) return '<div class="device"><img src="'+esc(s.image)+'">'+focus(s.focus)+'</div>';
+      if(s.kind === 'video' && s.video) return '<div class="'+deviceClass(s)+'"><video src="'+esc(s.video)+'" autoplay muted'+(s.loop === false ? '' : ' loop')+' playsinline></video>'+focus(s.focus)+'</div>';
+      if(s.kind === 'image' && s.image) return '<div class="'+deviceClass(s)+'"><img src="'+esc(s.image)+'">'+focus(s.focus)+'</div>';
       const rows = (s.rows && s.rows.length ? s.rows : [{label:'Wallet',value:'connected'},{label:'Quote',value:'ready'},{label:'Route',value:'1Click'},{label:'Status',value:'preview'}]);
       return '<div class="device"><div class="mock"><div class="mockNav"><span>'+esc(data.brand.name)+'</span><span>demo</span></div><div class="mockHero"><strong>'+esc(s.title)+'</strong><span>'+esc(s.subtitle)+'</span></div><div class="mockRows">'+rows.map(r=>'<div><span>'+esc(r.label)+'</span><strong>'+esc(r.value)+'</strong></div>').join('')+'</div></div>'+focus(s.focus)+'</div>';
     }
+    function deviceClass(s){ return data.layout.mode === 'demo-fullscreen' && s.kind === 'video' ? 'device full-device' : 'device'; }
     function focus(f){
       if(!f) return '<div class="focus" style="left:28px;right:28px;top:210px;height:70px"></div>';
       const style = 'left:'+f.left+'%;top:'+f.top+'%;width:'+f.width+'%;height:'+f.height+'%;';
@@ -476,3 +589,10 @@ function htmlForPresentation({ size, brand, scenes, totalDurationMs }) {
 </body>
 </html>`;
 }
+
+export const __test__ = {
+	buildTimeline,
+	htmlForPresentation,
+	normalizePresentationLayout,
+	stretchTimelineToDemo,
+};

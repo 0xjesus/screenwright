@@ -1,6 +1,6 @@
 {
   "name": "screenwright",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "MCP server that records narrated, subtitled tutorial videos by driving a browser with Playwright — captions burned into the video + an .srt sidecar.",
   "type": "module",
   "bin": {
@@ -23,7 +23,8 @@
   "scripts": {
     "start": "node src/index.js",
     "postinstall": "playwright install chromium || true",
-    "example": "node scripts/run-example.js"
+    "example": "node scripts/run-example.js",
+    "test": "node --test"
   },
   "engines": {
     "node": ">=18"

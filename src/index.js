@@ -6,7 +6,7 @@ import { recordTutorial } from './recorder.js';
 import { recordAndroidTutorial } from './android.js';
 import { recordPresentationDemo } from './presentation.js';
 
-const server = new McpServer({ name: 'screenwright', version: '0.1.1' });
+const server = new McpServer({ name: 'screenwright', version: '0.1.2' });
 
 // Optional voice-over. Configure once via the MCP env (SCREENWRIGHT_TTS_PROVIDER +
 // ELEVENLABS_API_KEY/VOICE_ID/MODEL or OPENAI_API_KEY/TTS_VOICE/TTS_MODEL); pass this
@@ -89,7 +89,19 @@ const presentationDemoShape = z.object({
 	viewport: z.object({ width: z.number(), height: z.number() }).optional().describe('Real demo browser size. Default 1440x900.'),
 	headless: z.boolean().optional().describe('Run the real demo browser headless. Default true.'),
 	channel: z.string().optional().describe('Browser channel for the real demo, e.g. chrome.'),
+	minDurationMs: z.number().optional().describe('Minimum length for the raw real-demo recording. If steps finish earlier, Screenwright holds on the final screen.'),
+	finalHoldMs: z.number().optional().describe('Extra hold on the final real-demo screen after the last step.'),
 }).describe('Real product/browser demo to record and embed in the presentation.');
+
+const presentationLayoutShape = z.object({
+	mode: z.enum([ 'split', 'demo-fullscreen' ]).optional().describe('split = deck with right-side demo. demo-fullscreen = desktop mode where the real demo occupies almost/all of the 16:9 frame.'),
+	overlay: z.enum([ 'deck', 'compact', 'caption-only', 'none' ]).optional().describe('How much explanatory UI sits over a demo-fullscreen recording. Default compact for demo-fullscreen, deck for split.'),
+	demoCoverage: z.number().optional().describe('0.5–1.0. Fraction of the frame occupied by the real demo in demo-fullscreen mode. Use 1 for 100%.'),
+	demoFit: z.enum([ 'contain', 'cover' ]).optional().describe('How the real demo video fits inside the stage. contain preserves the full screen; cover fills and may crop.'),
+	syncToDemo: z.boolean().optional().describe('If true, the first demo scene is stretched to the raw demo recording length so long demos are visible once. Default true for demo-fullscreen.'),
+	demoLoop: z.boolean().optional().describe('Whether demo video loops inside scenes. Default false for demo-fullscreen, true for split.'),
+	defaultSceneDurationMs: z.number().optional().describe('Default scene duration when a scene does not set durationMs/dwellMs. Useful for longer narrated demos.'),
+}).describe('Presentation layout. Use mode=demo-fullscreen for desktop walkthroughs where the real product screen should dominate the video.');
 
 const brandColorsShape = z.object({
 	primary: z.string().describe('Project/company primary color, e.g. #0057B8. Required for presentation demos.'),
@@ -157,6 +169,7 @@ server.registerTool(
 			scenes: z.array(presentationSceneShape).min(1).describe('Storyboard scenes. Each scene becomes one animated presentation segment.'),
 			demo: presentationDemoShape.describe('Required real product demo. The tool records these steps and embeds the resulting browser video into the presentation.'),
 			size: z.object({ width: z.number(), height: z.number() }).optional().describe('Video size. Default 1920x1080.'),
+			layout: presentationLayoutShape.optional(),
 			brand: z.object({
 				name: z.string().optional().describe('Brand shown in the top-left.'),
 				mark: z.string().optional().describe('One-letter/symbol mark.'),
